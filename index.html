@@ -1,0 +1,510 @@
+<!-- based from AI so i dont get credit -->
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Mafia Testing</title>
+    <!-- Load PeerJS from CDN -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.js"></script>
+    <style>
+        body {
+            font-family: sans-serif;
+            font-size: 18px;
+            max-width: 90%;
+            margin: 10% auto;
+/*            Avoid text size boosting on mobile */
+            -webkit-text-size-adjust: 100%;
+            text-size-adjust: 100%;
+        }
+
+        @media (hover: none), (pointer: coarse) {
+            body {
+                font-size: 45px;
+            }
+        }
+
+        .box {
+            border: 1px solid #ccc;
+            padding: 15px;
+            margin-bottom: 15px;
+            border-radius: 6px;
+        }
+
+        .status-box {
+            display: inline-block;
+            margin: 15px;
+        }
+
+            .status-box p {
+                margin: 5px;
+            }
+
+        a, button, input, select, textarea, optgroup, option, summary, .label {
+            font-size: 14px;
+        }
+
+        @media (hover: none), (pointer: coarse) {
+            a, button, input, select, textarea, optgroup, option, summary, .label {
+                font-size: 40px;
+            }
+        }
+
+        #log {
+            height: 300px;
+            overflow-y: auto;
+            background: #f4f4f4;
+            padding: 10px;
+/*            font-family: monospace;*/
+        }
+
+            #log .date {
+                font-family: monospace;
+                color: #414141;
+            }
+
+            #log div {
+                display: inline;
+                padding-left: 10px;
+            }
+
+        @media (hover: none), (pointer: coarse) {
+            #client-vote div button {
+                height: 100px;
+                margin-top: 20px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 1. Setup Section -->
+    <div class="box" id="setup">
+        <button onclick="startHost(); isHost = true;">Join as Host</button>
+        <hr>
+        <input type="text" id="name-input" placeholder="Enter your name...">
+        <button onclick="joinHost()">Join as Player</button>
+    </div>
+
+    <!-- 2. Game Page -->
+    <div class="box" id="chat-page" style="display:none;">
+        <p id="title"></p>
+        <p id="client-status"> Status: <strong><span id="status">unassigned</span></strong> </p>
+        <div id="log"></div><br>
+        <input type="text" id="msg-input" placeholder="Broadcast all players...">
+        <button onclick="sendMessage()">Send</button>
+        <button id="reconnect-button" onclick="joinHost()">Reconnect</button>
+        <div id="host-menu">
+            <p style="display:inline;" class="label">Mafia amount: <span id="mafia-amount">1</span></p><input type="range" id="mafia-amount-slider" oninput="document.getElementById('mafia-amount').textContent = this.value;" min="1" max="0" step="1" value="1"/><button onclick="shuffleRoles()">Shuffle Roles</button>
+            <br />
+            <button id="cast-vote-button" onclick="callVote()">Call Vote</button>
+            <button id="cancel-vote-button" onclick="cancelVote(false)" style="display:none;">Stop Vote</button>
+            <br />
+            <div id="host-list"></div>
+        </div>
+        <div id="client-vote"></div>
+    </div>
+
+
+    <script>
+        let peer = null;
+        let connections = [];  // Host stores all clients; Client stores just the Host
+        let clientControlBoxes = [];
+        let votesLeft = 0;
+        let isHost = false;
+
+        function log(text, end='<hr>') {
+            const logDiv = document.getElementById('log');
+            const now = new Date();
+            logDiv.innerHTML += `<div class="date">${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0') }</div><div>${text + end}</div>`.replaceAll('\n', '<br>');
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        function showPage(isHost, name) {
+            document.getElementById('setup').style.display = 'none';
+            document.getElementById('chat-page').style.display = 'block';
+            document.getElementById('reconnect-button').style.display = 'none';
+            if (isHost) {
+                document.getElementById('title').textContent = 'You are the host.';
+                document.getElementById('client-status').style.display = 'none';
+            }
+            else {
+                document.getElementById('title').textContent = `Welcome, ${name}.`;
+                document.getElementById('status').textContent = 'unassigned';
+                document.getElementById('host-menu').style.display = 'none';
+                document.getElementById('msg-input').placeholder = 'Message the host...';
+                document.getElementById('client-vote').replaceChildren();
+            }
+            document.getElementById("msg-input").addEventListener("keydown", function (event) {
+                if (event.key === "Enter") {
+                    event.preventDefault(); // avoid unintended default behavior
+                    sendMessage();
+                }
+            });
+        }
+
+        function shuffleRoles() {
+            let mafiaRemaining = Number(document.getElementById('mafia-amount-slider').value);
+            for (let i = 0; i < clientControlBoxes.length; i++) {
+                // make this guy a mafia, otherwise make it a not mafia
+                if (Math.random() < mafiaRemaining / (clientControlBoxes.length - i)) {
+                    mafiaRemaining--;
+                    clientControlBoxes[i].connection.send({ type: 'status', status: 'mafia' });
+                    clientControlBoxes[i].status.textContent = 'mafia';
+                    // make end game feature that resets everyone status? or not? idk
+                }
+                else {
+                    clientControlBoxes[i].connection.send({ type: 'status', status: 'villager' });
+                    clientControlBoxes[i].status.textContent = 'villager';
+                }
+            }
+            log('Shuffled all roles.');
+        }
+
+        function callVote() {
+            for (const entry of clientControlBoxes) {
+                entry.votes.textContent = "";
+
+                if (entry.status.textContent == 'dead') continue;
+                //entry.isVoting = true;
+                entry.isVotingLabel.style.display = 'inline';
+                entry.connection.send({ type: 'vote', members: clientControlBoxes.filter(entry => entry.status.textContent != 'dead').map(entry => entry.connection.metadata.username) });
+            }
+            document.getElementById('cancel-vote-button').style.display = 'inline-block';
+            votesLeft = clientControlBoxes.filter(entry => entry.status.textContent != 'dead').length;
+            log('Called a vote.');
+        }
+
+        function cancelVote(isDone) {
+            for (const entry of clientControlBoxes) {
+                //entry.isVoting = false;
+                entry.isVotingLabel.style.display = 'none';
+                entry.connection.send({ type: 'cancel vote' });
+            }
+            document.getElementById('cancel-vote-button').style.display = 'none';
+            if (isDone) {
+                log('The vote ended.');
+                broadcast('The vote ended.');
+            }
+            else {
+                log('The vote was cancelled.');
+            }
+        }
+
+        // --- HOST ---
+        function startHost() {
+            //setInterval(() => { console.log(clientControlBoxes); }, 1000);
+
+            // start host
+            peer = new Peer("0"); // already set ID so everyone is in the same room
+
+            peer.on('open', (id) => {
+                showPage(true, '');
+                log('Waiting for players to join...');
+            });
+
+            // on client connection
+            peer.on('connection', (conn) => {
+
+                // check for duplicate
+                let newClientStatus = 'unassigned';
+                let voteLabelStyle = 'none';
+                let votesAmount = "";
+                for (const value of clientControlBoxes) {
+                    console.log(`A: ${value.connection.metadata.username}, B: ${conn.metadata.username}, ${value.connection.metadata.username == conn.metadata.username ? "They are equal" : "THEY ARE NOT"}`);
+                    if (value.connection.metadata.username == conn.metadata.username) {
+                        
+                        // catch up reconnecting user
+                        newClientStatus = value.status.textContent;
+                        voteLabelStyle = value.isVotingLabel.style.display;
+                        console.log(`is voting? ${voteLabelStyle == 'inline'}, and btw...`);
+                        console.log(value);
+                        votesAmount = value.votes.textContent;
+
+                        conn.on('open', () => {
+                            // make sure variables in here won't be affected if the old controlBoxEntry is deleted.
+
+                            conn.send({ type: 'status', status: value.status.textContent });
+                            // for some reason value.isVoting just becomes false sometimes during rejoin. can't debug cause i don't even know when it gets set to false. status and votes still stay the same.
+                            if (voteLabelStyle == 'inline' && value.status.textContent != 'dead') {  // isVoting instead of value.isVoting so it won't be deleted (still gets set to false sometimes before here)
+                                conn.send({ type: 'vote', members: clientControlBoxes.filter(entry => entry.status.textContent != 'dead').map(entry => entry.connection.metadata.username) });
+                            }
+                        });
+
+                        value.connection.close();
+                        clientControlBoxes = clientControlBoxes.filter(value => value.connection.metadata.username != conn.metadata.username);
+                        document.getElementById('mafia-amount-slider').max = clientControlBoxes.length;
+                        console.log(`The above message removed duplicate client ${conn.metadata.username}'s status box.`);
+                        break;
+                    }
+                }
+
+                connections.push(conn);
+                log(`"${conn.metadata.username}" joined.`);
+                broadcast(`"${conn.metadata.username}" joined.`, conn.peer)
+
+                // client control
+                let controlBox = document.createElement('div');
+                controlBox.className = 'status-box';
+                document.getElementById('host-list').appendChild(controlBox);
+
+                let title = document.createElement('p');
+                title.textContent = conn.metadata.username;
+                controlBox.appendChild(title);
+
+                let isVotingLabel = document.createElement('span');
+                isVotingLabel.textContent = ' (voting)';
+                isVotingLabel.style.display = voteLabelStyle;
+                title.appendChild(isVotingLabel);
+
+                let status = document.createElement('p');
+                status.textContent = newClientStatus;
+                controlBox.appendChild(status);
+
+                let votesLabel = document.createElement('p');
+                votesLabel.textContent = 'Votes: ';
+                controlBox.appendChild(votesLabel);
+
+                let votes = document.createElement('span');
+                votes.textContent = votesAmount;
+                votesLabel.appendChild(votes);
+
+                let statusMafiaButton = document.createElement('button');
+                statusMafiaButton.textContent = 'Set Mafia';
+                statusMafiaButton.onclick = () => {
+                    conn.send({ type: 'status', status: 'mafia' });
+                    status.textContent = 'mafia';
+                };
+                controlBox.appendChild(statusMafiaButton);
+
+                let statusVillagerButton = document.createElement('button');
+                statusVillagerButton.textContent = 'Set Villager';
+                statusVillagerButton.onclick = () => {
+                    conn.send({ type: 'status', status: 'villager' });
+                    status.textContent = 'villager';
+                };
+                controlBox.appendChild(statusVillagerButton);
+
+                let statusDeadButton = document.createElement('button');
+                statusDeadButton.textContent = 'Set Dead';
+                statusDeadButton.onclick = () => {
+                    conn.send({ type: 'status', status: 'dead' });
+                    status.textContent = 'dead';
+                };
+                controlBox.appendChild(statusDeadButton);
+
+                let statusUnsetButton = document.createElement('button');
+                statusUnsetButton.textContent = 'Unset';
+                statusUnsetButton.onclick = () => {
+                    conn.send({ type: 'status', status: 'unassigned' });
+                    status.textContent = 'unassigned';
+                };
+                controlBox.appendChild(statusUnsetButton);
+
+                let kickButton = document.createElement('button');
+                kickButton.textContent = 'Kick';
+                kickButton.onclick = () => {
+                    conn.send({ type: 'kick' });
+                    clientControlBoxes = clientControlBoxes.filter(value => value.connection.metadata.username != conn.metadata.username);
+                    document.getElementById('mafia-amount-slider').max = clientControlBoxes.length;
+                    console.log(`Kicked a client, there are now ${clientControlBoxes.length} clients.`);
+                    console.log(clientControlBoxes);
+                    controlBox.remove();
+                };
+                controlBox.appendChild(document.createElement('br'));
+                controlBox.appendChild(kickButton);
+
+                console.log(clientControlBoxes);
+                controlBoxEntry = { connection: conn, controlBox: controlBox, title: title, status: status, votes: votes, isVotingLabel: isVotingLabel };
+                clientControlBoxes.push(controlBoxEntry);
+                document.getElementById('mafia-amount-slider').max = clientControlBoxes.length;
+                console.log(`Added a new control box entry, there are now ${clientControlBoxes.length} clients.`);
+                console.log(clientControlBoxes);
+
+                // on client signal
+                conn.on('data', (data) => {
+                    switch (true) {
+                        case data.type == 'message':
+                            if (status.textContent == 'mafia') {
+                                log(`"${conn.metadata.username}" (mafia) said:\n${data.message}`);
+                                broadcast(`"${conn.metadata.username}" (mafia) said:\n${data.message}`, conn.peer, true);
+                            }
+                            else {
+                                log(`"${conn.metadata.username}" said:\n${data.message}`);
+                            }
+                            break;
+                        case data.type == 'vote':
+                            isVotingLabel.style.display = 'none';
+                            console.log('merp');
+                            for (const entry of clientControlBoxes) {
+                                if (entry.connection.metadata.username == data.name) {
+                                    entry.votes.textContent = Number(entry.votes.textContent) + 1
+                                    break;
+                                }
+                            }
+                            log(`"${conn.metadata.username}" voted for "${data.name}".`);
+                            if (--votesLeft == 0) cancelVote(true);
+                            break;
+                    }
+                });
+
+                // on client disconnect
+                conn.on('close', () => {
+                    log(`"${conn.metadata.username}" disconnected.`)
+                    broadcast(`"${conn.metadata.username}" disconnected.`, conn.peer)
+                    // its fine they shouldn't leave during a vote anyways, just manually stop vote. otherwise reconnecting people might accidentally cancel the vote
+                    //if (isVotingLabel.style.display == 'inline') {
+                    //    if (--votesLeft == 0) cancelVote(true);
+                    //}
+                    // AT THE CROSSROADS, DONT use clientControlBoxes.filter(value => value != clientBoxEntry); here OR ANYTHING SIMILAR, AS WELL AS clientControlBoxes.filter(value => value.connection.metadata.username !== conn.metadata.username); (do double == instead idk why)
+                    // i hate this bruh what is even happening
+                    clientControlBoxes = clientControlBoxes.filter(value => value.connection.metadata.username != conn.metadata.username);
+                    controlBox.remove();
+                    document.getElementById('mafia-amount-slider').max = clientControlBoxes.length;
+                    console.log(`Removed client ${conn.metadata.username}'s status box because their connection closed.`);
+                    console.log(`There are now ${clientControlBoxes.length} clients.`);
+                    console.log(clientControlBoxes);
+                });
+                conn.peerConnection.oniceconnectionstatechange = () => {
+                    const state = conn.peerConnection.iceConnectionState;
+                    if (state === 'disconnected' || state === 'failed') {
+                        log(`"${conn.metadata.username}"'s connection stalled.`);
+                    }
+                };
+            });
+
+            // on tab close
+            window.addEventListener('beforeunload', () => {
+                if (peer && !peer.destroyed) {
+                    peer.destroy();
+                }
+            });
+        }
+
+        // --- CLIENT LOGIC ---
+        function joinHost() {
+            const name = document.getElementById('name-input').value.trim();
+            if (!name) return alert('Enter a name!');
+
+            // start client (same as start host code)
+            peer = new Peer();
+
+            peer.on('open', (id) => {
+                const conn = peer.connect("0", {
+                    metadata: { username: name }
+                });
+
+                // on self connected
+                conn.on('open', () => {
+                    connections.push(conn);
+                    showPage(false, name);
+                    log('Connected!');
+                });
+
+                // on recieve host signal ============
+                conn.on('data', (data) => {
+                    switch (true) {
+                        case data.type == 'message':
+                            log(`The host broadcasted:\n${data.message}`);
+                            break;
+                        case data.type == 'broadcast':
+                            log(data.data);
+                            break;
+                        case data.type == 'status':
+                            log(`You are now ${data.status}`)
+                            document.getElementById('status').textContent = data.status;
+                            document.getElementById('msg-input').placeholder = data.status == 'mafia' ? 'Message the mafia...' : 'Message the host...';
+                            break;
+                        case data.type == 'vote':
+                            let voteDiv = document.getElementById('client-vote');
+                            voteDiv.replaceChildren();
+                            for (const name of data.members) {
+                                let vote = document.createElement('div');
+                                voteDiv.appendChild(vote);
+
+                                let voteButton = document.createElement('button');
+                                voteButton.textContent = `Vote for "${name}"`;
+                                voteButton.onclick = () => {
+                                    conn.send({ type: 'vote', name: name });
+                                    document.getElementById('client-vote').replaceChildren();
+                                    log(`You voted for "${name}".`);
+                                };
+                                vote.appendChild(voteButton);
+                            }
+                            log('A vote is being called!');
+                            break;
+                        case data.type == 'cancel vote':
+                            document.getElementById('client-vote').replaceChildren();
+                            break;
+                        case data.type == 'kick':
+                            log('You have been kicked.');
+                            //conn.close();
+                            window.location.reload();
+                            break;
+                    }
+                });
+
+                // on self disconnected
+                conn.on('close', () => {
+                    log('Disconnected!');
+                    document.getElementById('reconnect-button').style.display = 'inline-block';
+                    //joinHost();
+                });
+                conn.peerConnection.oniceconnectionstatechange = () => {
+                    const state = conn.peerConnection.iceConnectionState;
+                    if (state === 'disconnected' || state === 'failed') {
+                        log('Disconnected!');
+                        document.getElementById('reconnect-button').style.display = 'inline-block';
+                        joinHost();
+                    }
+                };
+            });
+
+            // on tab close
+            window.addEventListener('beforeunload', () => {
+                if (peer && !peer.destroyed) {
+                    peer.destroy();
+                }
+            });
+        }
+
+        // --- MESSAGING ---
+        // SEND as a normal guy or host (just a chill guy)
+        function sendMessage() {
+            const input = document.getElementById('msg-input');
+            const msg = input.value;
+            if (!msg) return;
+
+            if (isHost) {
+                log(`You broadcasted as the host:\n${msg}`);
+                connections.forEach(conn => conn.send({ type: 'message', message: msg }));
+            }
+            else {
+                if (document.getElementById('status').textContent == 'mafia') {
+                    log(`You said to the mafia:\n${msg}`);
+                }
+                else {
+                    log(`You said to the host:\n${msg}`);
+                }
+                connections.forEach(conn => conn.send({ type: 'message', message: msg }));
+            }
+            
+            input.value = '';
+        }
+
+        // relay / send messages as the host
+        function broadcast(data, senderId=null, toMafia=false) {
+            clientControlBoxes.forEach(controlBoxEntry => {
+                if ((senderId == null || controlBoxEntry.connection.peer !== senderId) && (!toMafia || toMafia && controlBoxEntry.status.textContent == 'mafia')) {
+                    controlBoxEntry.connection.send({ type: 'broadcast', data: data });
+                }
+            });
+        }
+
+        function broadcastMessage(msg, senderId) {
+            broadcast({ type: 'message', message: msg }, senderId);
+        }
+    </script>
+</body>
+</html>
