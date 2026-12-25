@@ -13,10 +13,18 @@
             font-family: sans-serif;
             font-size: 18px;
             max-width: 90%;
-            margin: 10% auto;
+            margin: 1% auto;
+            color: #fbf1f0;
+            background-color: #1d0105;
 /*            Avoid text size boosting on mobile */
             -webkit-text-size-adjust: 100%;
             text-size-adjust: 100%;
+        }
+
+        hr {
+            border: none;
+            border-top: 2px solid #a38888;
+            margin: 24px 0;
         }
 
         @media (hover: none), (pointer: coarse) {
@@ -30,6 +38,8 @@
             padding: 15px;
             margin-bottom: 15px;
             border-radius: 6px;
+            border: 3px solid #725e5e;
+            background-color: #382828;
         }
 
         .status-box {
@@ -41,8 +51,17 @@
                 margin: 5px;
             }
 
-        a, button, input, select, textarea, optgroup, option, summary, .label {
+        .label {
             font-size: 14px;
+        }
+
+        a, button, input, select, textarea, optgroup, option, summary {
+            font-size: 14px;
+            color: #cbb1b1;
+            border-style: solid;
+            border-radius: 6px;
+            border: 3px solid #725e5e;
+            background-color: #5b4c4c;
         }
 
         @media (hover: none), (pointer: coarse) {
@@ -54,14 +73,14 @@
         #log {
             height: 300px;
             overflow-y: auto;
-            background: #f4f4f4;
+            background-color: #674a48;
             padding: 10px;
 /*            font-family: monospace;*/
         }
 
             #log .date {
                 font-family: monospace;
-                color: #414141;
+                color: #d5bdbd;
             }
 
             #log div {
@@ -78,10 +97,10 @@
     </style>
 </head>
 <body>
-
+    
     <!-- 1. Setup Section -->
     <div class="box" id="setup">
-        <button onclick="startHost(); isHost = true;">Join as Host</button>
+        <button onclick="startHost()">Join as Host</button>
         <hr>
         <input type="text" id="name-input" placeholder="Enter your name...">
         <button onclick="joinHost()">Join as Player</button>
@@ -90,13 +109,13 @@
     <!-- 2. Game Page -->
     <div class="box" id="chat-page" style="display:none;">
         <p id="title"></p>
-        <p id="client-status"> Status: <strong><span id="status">unassigned</span></strong> </p>
+        <p id="client-status"> Status: <strong><span id="status">unassigned</span></strong> │ 身份：<strong><span id="status-translation">未分配</span></strong> </p>
         <div id="log"></div><br>
         <input type="text" id="msg-input" placeholder="Broadcast all players...">
         <button onclick="sendMessage()">Send</button>
         <button id="reconnect-button" onclick="joinHost()">Reconnect</button>
         <div id="host-menu">
-            <p style="display:inline;" class="label">Mafia amount: <span id="mafia-amount">1</span></p><input type="range" id="mafia-amount-slider" oninput="document.getElementById('mafia-amount').textContent = this.value;" min="1" max="0" step="1" value="1"/><button onclick="shuffleRoles()">Shuffle Roles</button>
+            <p style="display:inline;" class="label">Mafia amount: <span id="mafia-amount">1</span></p><input type="range" id="mafia-amount-slider" style="accent-color: #9a4a4a" oninput="document.getElementById('mafia-amount').textContent = this.value;" min="1" max="0" step="1" value="1"/><button onclick="shuffleRoles()">Shuffle Roles</button>
             <br />
             <button id="cast-vote-button" onclick="callVote()">Call Vote</button>
             <button id="cancel-vote-button" onclick="cancelVote(false)" style="display:none;">Stop Vote</button>
@@ -130,7 +149,7 @@
                 document.getElementById('client-status').style.display = 'none';
             }
             else {
-                document.getElementById('title').textContent = `Welcome, ${name}.`;
+                document.getElementById('title').textContent = `You are │ 你是 “${name}”.`;
                 document.getElementById('status').textContent = 'unassigned';
                 document.getElementById('host-menu').style.display = 'none';
                 document.getElementById('msg-input').placeholder = 'Message the host...';
@@ -185,7 +204,7 @@
             document.getElementById('cancel-vote-button').style.display = 'none';
             if (isDone) {
                 log('The vote ended.');
-                broadcast('The vote ended.');
+                broadcast('The vote ended. 投票结束。');
             }
             else {
                 log('The vote was cancelled.');
@@ -200,6 +219,7 @@
             peer = new Peer("0"); // already set ID so everyone is in the same room
 
             peer.on('open', (id) => {
+                isHost = true;
                 showPage(true, '');
                 log('Waiting for players to join...');
             });
@@ -241,22 +261,25 @@
                 }
 
                 connections.push(conn);
-                log(`"${conn.metadata.username}" joined.`);
-                broadcast(`"${conn.metadata.username}" joined.`, conn.peer)
+                log(`“${conn.metadata.username}” joined.`);
+                broadcast(`“${conn.metadata.username}” joined.`, conn.peer)
 
                 // client control
                 let controlBox = document.createElement('div');
                 controlBox.className = 'status-box';
                 document.getElementById('host-list').appendChild(controlBox);
 
-                let title = document.createElement('p');
+                let titleContainer = document.createElement('div');
+                controlBox.appendChild(titleContainer);
+
+                let title = document.createElement('strong');
                 title.textContent = conn.metadata.username;
-                controlBox.appendChild(title);
+                titleContainer.appendChild(title);
 
                 let isVotingLabel = document.createElement('span');
                 isVotingLabel.textContent = ' (voting)';
                 isVotingLabel.style.display = voteLabelStyle;
-                title.appendChild(isVotingLabel);
+                titleContainer.appendChild(isVotingLabel);
 
                 let status = document.createElement('p');
                 status.textContent = newClientStatus;
@@ -327,11 +350,11 @@
                     switch (true) {
                         case data.type == 'message':
                             if (status.textContent == 'mafia') {
-                                log(`"${conn.metadata.username}" (mafia) said:\n${data.message}`);
-                                broadcast(`"${conn.metadata.username}" (mafia) said:\n${data.message}`, conn.peer, true);
+                                log(`“${conn.metadata.username}” (mafia) said:\n${data.message}`);
+                                broadcast(`“${conn.metadata.username}” (mafia) said │ （杀手）说：\n${data.message}`, conn.peer, true);
                             }
                             else {
-                                log(`"${conn.metadata.username}" said:\n${data.message}`);
+                                log(`“${conn.metadata.username}” said:\n${data.message}`);
                             }
                             break;
                         case data.type == 'vote':
@@ -343,7 +366,7 @@
                                     break;
                                 }
                             }
-                            log(`"${conn.metadata.username}" voted for "${data.name}".`);
+                            log(`“${conn.metadata.username}” voted for “${data.name}”.`);
                             if (--votesLeft == 0) cancelVote(true);
                             break;
                     }
@@ -351,8 +374,8 @@
 
                 // on client disconnect
                 conn.on('close', () => {
-                    log(`"${conn.metadata.username}" disconnected.`)
-                    broadcast(`"${conn.metadata.username}" disconnected.`, conn.peer)
+                    log(`“${conn.metadata.username}” disconnected.`)
+                    broadcast(`“${conn.metadata.username}” disconnected.`, conn.peer)
                     // its fine they shouldn't leave during a vote anyways, just manually stop vote. otherwise reconnecting people might accidentally cancel the vote
                     //if (isVotingLabel.style.display == 'inline') {
                     //    if (--votesLeft == 0) cancelVote(true);
@@ -369,7 +392,7 @@
                 conn.peerConnection.oniceconnectionstatechange = () => {
                     const state = conn.peerConnection.iceConnectionState;
                     if (state === 'disconnected' || state === 'failed') {
-                        log(`"${conn.metadata.username}"'s connection stalled.`);
+                        log(`“${conn.metadata.username}”'s connection stalled.`);
                     }
                 };
             });
@@ -406,14 +429,15 @@
                 conn.on('data', (data) => {
                     switch (true) {
                         case data.type == 'message':
-                            log(`The host broadcasted:\n${data.message}`);
+                            log(`The host broadcasted │ 主持人说:\n${data.message}`);
                             break;
                         case data.type == 'broadcast':
                             log(data.data);
                             break;
                         case data.type == 'status':
-                            log(`You are now ${data.status}`)
+                            log(`You are now ${data.status}. ${{ 'villager': '你是平民', 'mafia': '你是杀手', 'dead': '你死了', 'unassigned': '你的身份未被分配' }[data.status] ?? '翻译错误'}。`);
                             document.getElementById('status').textContent = data.status;
+                            document.getElementById('status-translation').textContent = { 'villager': '平民', 'mafia': '杀手', 'dead': '死', 'unassigned': '未分配' }[data.status] ?? '翻译错误';
                             document.getElementById('msg-input').placeholder = data.status == 'mafia' ? 'Message the mafia...' : 'Message the host...';
                             break;
                         case data.type == 'vote':
@@ -424,15 +448,15 @@
                                 voteDiv.appendChild(vote);
 
                                 let voteButton = document.createElement('button');
-                                voteButton.textContent = `Vote for "${name}"`;
+                                voteButton.textContent = `Vote for │ 投 “${name}”`;
                                 voteButton.onclick = () => {
                                     conn.send({ type: 'vote', name: name });
                                     document.getElementById('client-vote').replaceChildren();
-                                    log(`You voted for "${name}".`);
+                                    log(`You voted for │ 你投了 “${name}”.`);
                                 };
                                 vote.appendChild(voteButton);
                             }
-                            log('A vote is being called!');
+                            log('A vote is being called! 开始投票！');
                             break;
                         case data.type == 'cancel vote':
                             document.getElementById('client-vote').replaceChildren();
